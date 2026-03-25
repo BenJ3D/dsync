@@ -949,14 +949,24 @@ func (c *conn) WriteUpdates(ctx context.Context, r *connect.Request[adiomv1.Writ
 func MongoClient(ctx context.Context, settings ConnectorSettings) (*mongo.Client, error) {
 	setDefault(&settings.ServerConnectTimeout, 10*time.Second)
 	setDefault(&settings.PingTimeout, 2*time.Second)
+	if err := ApplyOIDCInteractiveTimeoutFloor(settings.ConnectionString, &settings.ServerConnectTimeout, &settings.PingTimeout); err != nil {
+		return nil, err
+	}
+
+	if err := ValidateOIDCConnectionStringForFlavor(settings.ConnectionString); err != nil {
+		return nil, err
+	}
 
 	// Connect to the MongoDB instance
 	ctxConnect, cancelConnect := context.WithTimeout(ctx, settings.ServerConnectTimeout)
 	defer cancelConnect()
-	clientOptions := moptions.Client().SetAppName("dsync").ApplyURI(settings.ConnectionString).SetConnectTimeout(settings.ServerConnectTimeout)
+	clientOptions := moptions.Client().SetAppName("dsync").ApplyURI(settings.ConnectionString).SetConnectTimeout(settings.ServerConnectTimeout).SetServerSelectionTimeout(settings.ServerConnectTimeout)
+	if err := ApplyOIDCCallbackIfNeeded(clientOptions, settings.ConnectionString); err != nil {
+		return nil, err
+	}
 	client, err := mongo.Connect(ctxConnect, clientOptions)
 	if err != nil {
-		return nil, err
+		return nil, WrapOIDCConnectionError(settings.ConnectionString, err)
 	}
 
 	// Check the connection
@@ -964,7 +974,7 @@ func MongoClient(ctx context.Context, settings ConnectorSettings) (*mongo.Client
 	defer cancelPing()
 	err = client.Ping(ctxPing, nil)
 	if err != nil {
-		return nil, err
+		return nil, WrapOIDCConnectionError(settings.ConnectionString, err)
 	}
 
 	return client, err

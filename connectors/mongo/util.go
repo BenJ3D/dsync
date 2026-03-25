@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -144,6 +145,62 @@ func GetMongoFlavor(connectionString string) MongoFlavor {
 
 	//default to MongoDB
 	return FlavorMongoDB
+}
+
+func hasOIDCAuthMechanismParam(connectionString string) bool {
+	u, err := url.Parse(connectionString)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Query().Get("authMechanism"), "MONGODB-OIDC")
+}
+
+// IsOIDCConnectionStringEnabled returns true when the URI requests MongoDB OIDC auth.
+func IsOIDCConnectionStringEnabled(connectionString string) (bool, error) {
+	cs, err := connstring.ParseAndValidate(connectionString)
+	if err != nil {
+		if hasOIDCAuthMechanismParam(connectionString) {
+			return false, fmt.Errorf("invalid MongoDB OIDC connection string: %w", err)
+		}
+		return false, err
+	}
+
+	return strings.EqualFold(cs.AuthMechanism, "MONGODB-OIDC"), nil
+}
+
+// ValidateOIDCConnectionStringForFlavor ensures OIDC URIs target genuine MongoDB endpoints.
+func ValidateOIDCConnectionStringForFlavor(connectionString string) error {
+	enabled, err := IsOIDCConnectionStringEnabled(connectionString)
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return nil
+	}
+
+	flavor := GetMongoFlavor(connectionString)
+	if flavor != FlavorMongoDB && flavor != FlavorCosmosDB_VCORE {
+		return fmt.Errorf("MONGODB-OIDC is not supported for %s endpoints", flavor)
+	}
+
+	return nil
+}
+
+// WrapOIDCConnectionError adds actionable hints for Atlas OIDC URI misconfiguration.
+func WrapOIDCConnectionError(connectionString string, err error) error {
+	if err == nil {
+		return nil
+	}
+
+	enabled, parseErr := IsOIDCConnectionStringEnabled(connectionString)
+	if parseErr != nil {
+		return parseErr
+	}
+	if !enabled {
+		return err
+	}
+
+	return fmt.Errorf("MongoDB OIDC connection failed: %w. Verify URI authMechanism/authMechanismProperties; for local dev, dsync can prompt Azure device-code authentication", err)
 }
 
 func stringToQuery(queryStr string) (bson.D, error) {

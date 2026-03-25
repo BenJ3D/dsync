@@ -48,6 +48,14 @@ func NewMongoStateStore(settings StateStoreSettings) *StateStore {
 func (s *StateStore) Setup(ctx context.Context) error {
 	s.ctx = ctx
 
+	if err := connectorMongo.ApplyOIDCInteractiveTimeoutFloor(s.settings.ConnectionString, &s.settings.serverConnectTimeout, &s.settings.pingTimeout); err != nil {
+		return err
+	}
+
+	if err := connectorMongo.ValidateOIDCConnectionStringForFlavor(s.settings.ConnectionString); err != nil {
+		return err
+	}
+
 	// Check that the provided connection string is pointing to a genuine MongoDB or CosmosDB instance
 	// Otherwise we might get strange errors later on
 	if s.settings.ConnectionStringType != connectorMongo.FlavorMongoDB && s.settings.ConnectionStringType != connectorMongo.FlavorCosmosDB_RU {
@@ -62,11 +70,14 @@ func (s *StateStore) Setup(ctx context.Context) error {
 	// Connect to the MongoDB instance
 	ctxConnect, cancelConnectCtx := context.WithTimeout(s.ctx, s.settings.serverConnectTimeout)
 	defer cancelConnectCtx()
-	clientOptions := options.Client().ApplyURI(s.settings.ConnectionString).SetConnectTimeout(s.settings.serverConnectTimeout).SetRegistry(reg)
+	clientOptions := options.Client().ApplyURI(s.settings.ConnectionString).SetConnectTimeout(s.settings.serverConnectTimeout).SetServerSelectionTimeout(s.settings.serverConnectTimeout).SetRegistry(reg)
+	if err := connectorMongo.ApplyOIDCCallbackIfNeeded(clientOptions, s.settings.ConnectionString); err != nil {
+		return err
+	}
 	client, err := mongo.Connect(ctxConnect, clientOptions)
 	if err != nil {
 		slog.Debug("Error connecting to MongoDB instance")
-		return err
+		return connectorMongo.WrapOIDCConnectionError(s.settings.ConnectionString, err)
 	}
 	s.client = client
 
@@ -76,7 +87,7 @@ func (s *StateStore) Setup(ctx context.Context) error {
 	err = s.client.Ping(ctxPing, nil)
 	if err != nil {
 		slog.Debug("Error checking connection")
-		return err
+		return connectorMongo.WrapOIDCConnectionError(s.settings.ConnectionString, err)
 	}
 
 	// Set the working database

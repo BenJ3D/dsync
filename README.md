@@ -97,6 +97,35 @@ export MDB_DEST='mongodb://localhost:27017'
 ```
 Now Dsync should be running! Feel free to interrupt the sync process (via Ctrl+C) it once the initial sync is done. The demo database has a few million records and the resources are shared - allow 5-10 minutes for the process to complete.
 
+### Atlas OIDC (URI-only)
+
+Dsync relies on the MongoDB driver OIDC support through the MongoDB URI.
+No dsync-specific OIDC flags are required.
+
+For local developer workflows, a simple OIDC URI is supported and dsync will
+trigger an interactive Azure device-code sign-in when needed.
+
+```bash
+export MDB_DEST_OIDC='mongodb+srv://my-cluster.mongodb.net/mydb?authSource=%24external&authMechanism=MONGODB-OIDC&maxPoolSize=100'
+./dsync --progress --logfile dsync.log "$COSMOS_DEMO" "$MDB_DEST_OIDC"
+```
+
+Example destination URI:
+
+```bash
+export MDB_DEST_OIDC='mongodb+srv://my-cluster.mongodb.net/?authMechanism=MONGODB-OIDC&authMechanismProperties=ENVIRONMENT:azure,TOKEN_RESOURCE:api://your-atlas-app-id'
+./dsync --progress --logfile dsync.log "$COSMOS_DEMO" "$MDB_DEST_OIDC"
+```
+
+PowerShell note: always quote the full URI to avoid query parameter truncation.
+
+```powershell
+$env:MDB_DEST_OIDC = 'mongodb+srv://my-cluster.mongodb.net/?authMechanism=MONGODB-OIDC&authMechanismProperties=ENVIRONMENT:azure,TOKEN_RESOURCE:api://your-atlas-app-id'
+./dsync --progress --logfile dsync.log $env:COSMOS_DEMO $env:MDB_DEST_OIDC
+```
+
+If you also use MongoDB as metadata store (`--metadata`), the same OIDC URI format is supported there as well.
+
 ## 4. Check the data
 ```
 mongosh $MDB_DEST
